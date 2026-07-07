@@ -1,6 +1,12 @@
 #include <ntddk.h>
 #include <wdm.h>
 
+#define IOCTL_MINE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+typedef struct _MY_VALUES {
+    LONG64 FirstValue;
+    LONG64 SecondValue;
+} MY_VALUES, * PMY_VALUES;
+
 UNICODE_STRING name;
 UNICODE_STRING symName;
 PDEVICE_OBJECT cDev;
@@ -12,8 +18,33 @@ DRIVER_INITIALIZE DriverEntry;
 
 NTSTATUS MyControl(PDEVICE_OBJECT device, PIRP Irp) {
     UNREFERENCED_PARAMETER(device);
-    Irp->IoStatus.Status = STATUS_SUCCESS;
-    Irp->IoStatus.Information = 0;
+    PIO_STACK_LOCATION loc = IoGetCurrentIrpStackLocation(Irp);
+    if (loc->Parameters.DeviceIoControl.InputBufferLength < sizeof(MY_VALUES)) {
+        DbgPrint("[KernelDev]: Input buffer too small to fit information");
+    }
+    switch (loc->Parameters.DeviceIoControl.IoControlCode) {
+        case IOCTL_MINE:
+            if (loc->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(MY_VALUES)) {
+                PMY_VALUES buffer = (PMY_VALUES)Irp->AssociatedIrp.SystemBuffer;
+                buffer->FirstValue = creates;
+                buffer->SecondValue = exits;
+                Irp->IoStatus.Information = sizeof(MY_VALUES);
+                Irp->IoStatus.Status = STATUS_SUCCESS;
+            }
+            else {
+                Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
+                Irp->IoStatus.Information = 0;
+                IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                return STATUS_INVALID_PARAMETER;
+            }
+            break;
+        default:
+            Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+            Irp->IoStatus.Information = 0;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            return STATUS_INVALID_DEVICE_REQUEST;
+
+    }
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
 }
@@ -84,6 +115,7 @@ NTSTATUS DriverEntry(
     NTSTATUS sym = IoCreateSymbolicLink(&symName, &name);
     if (sym != STATUS_SUCCESS) {
         DbgPrint("[KernelDev]: Failed to create symbolic link");
+        IoDeleteDevice(cDev);
         return sym;
     }
     DriverObject->MajorFunction[IRP_MJ_CREATE] = MyCreate;
